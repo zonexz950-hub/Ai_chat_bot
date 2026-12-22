@@ -223,7 +223,6 @@ PAY_DONE_KEYWORDS = ["payment ho gaya", "payment kr diya", "payment kar diya", "
 CALL_KEYWORDS = ["video call", "video", "call", "vc", "meet", "mila", "milna", "live", "aana", "aa jao", "price", "rate", "service", "demo", "buy"]
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # FIX: NoneType error se bachne ke liye check
     if not update.message or not update.message.text:
         return
 
@@ -296,20 +295,20 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Screenshot mil gaya baby 😘 Main check kar rahi hu, 1 min ruko 💋"
     )
 
-    # Check karo ADMIN_CHANNEL_ID set hai ya nahi
     if not ADMIN_CHANNEL_ID or ADMIN_CHANNEL_ID == 0:
         logger.error("❌ ADMIN_CHANNEL_ID set nahi hai! Railway Variables check karo.")
         await update.message.reply_text("Admin se baat kar rahi hu baby, thoda wait karo 😅")
         return
 
+    # Plain text caption (no Markdown, no parse errors)
     caption = (
-        f"💳 *Payment Screenshot*\n\n"
-        f"👤 User: {user.first_name} (@{user.username or 'no_username'})\n"
-        f"🆔 User ID: `{user.id}`\n"
-        f"📦 Service: {service['name']}\n"
-        f"⏱ Duration: {service['duration']}\n"
-        f"💰 Price: ₹{service['price']}\n\n"
-        f"Upar ke buttons se Approve ya Reject karo 👆"
+        f"Payment Screenshot\n\n"
+        f"User: {user.first_name} (@{user.username or 'no_username'})\n"
+        f"User ID: {user.id}\n"
+        f"Service: {service['name']}\n"
+        f"Duration: {service['duration']}\n"
+        f"Price: Rs {service['price']}\n\n"
+        f"Approve ya Reject karo neeche buttons se"
     )
     admin_kb = InlineKeyboardMarkup([
         [
@@ -324,7 +323,6 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             chat_id=ADMIN_CHANNEL_ID,
             photo=file_id,
             caption=caption,
-            parse_mode="Markdown",
             reply_markup=admin_kb
         )
         logger.info(f"✅ Screenshot forwarded to admin channel {ADMIN_CHANNEL_ID}")
@@ -355,8 +353,8 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             try:
                 await query.edit_message_caption(
-                    caption=query.message.caption + "\n\n✅ *APPROVED*",
-                    parse_mode="Markdown"
+                    caption=query.message.caption + "\n\n✅ APPROVED",
+                    parse_mode=None
                 )
             except Exception:
                 pass
@@ -372,8 +370,8 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             try:
                 await query.edit_message_caption(
-                    caption=query.message.caption + "\n\n❌ *REJECTED*",
-                    parse_mode="Markdown"
+                    caption=query.message.caption + "\n\n❌ REJECTED",
+                    parse_mode=None
                 )
             except Exception:
                 pass
