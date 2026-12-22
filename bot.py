@@ -24,9 +24,10 @@ UPI_ID = os.getenv("UPI_ID", "growthindia299@oksbi")
 QR_IMAGE_URL = os.getenv("QR_IMAGE_URL", "")
 CALL_LINK = os.getenv("CALL_LINK", PROMO_LINK)
 
+# Naya GitHub repo image base URL
 GITHUB_IMAGE_BASE = os.getenv(
     "GITHUB_IMAGE_BASE",
-    "https://raw.githubusercontent.com/lanceealln550-lang/Gf_chat_bot/main/images"
+    "https://raw.githubusercontent.com/zonexz950-hub/Ai_chat_bot/main/images"
 )
 
 logging.basicConfig(
