@@ -1,0 +1,371 @@
+import os
+import logging
+import traceback
+import random
+from google import genai
+from google.genai import types
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application, CommandHandler, MessageHandler,
+    ContextTypes, filters, CallbackQueryHandler
+)
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# ===== CONFIG =====
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+PROMO_LINK = os.getenv("PROMO_LINK", "https://bio.site/Sona_servishdg")
+FOLLOWUP_SECONDS = int(os.getenv("FOLLOWUP_SECONDS", "1800"))
+
+ADMIN_CHANNEL_ID = int(os.getenv("ADMIN_CHANNEL_ID", "0"))
+UPI_ID = os.getenv("UPI_ID", "growthindia299@oksbi")
+QR_IMAGE_URL = os.getenv("QR_IMAGE_URL", "")
+CALL_LINK = os.getenv("CALL_LINK", PROMO_LINK)
+
+GITHUB_IMAGE_BASE = os.getenv(
+    "GITHUB_IMAGE_BASE",
+    "https://raw.githubusercontent.com/lanceealln550-lang/Gf_chat_bot/main/images"
+)
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+client = genai.Client(
+    api_key=GEMINI_API_KEY,
+    http_options=types.HttpOptions(api_version="v1beta")
+)
+
+# ===== 10 SERVICES =====
+SERVICES = {
+    "1":  {"name": "2 Min Hot Video Call",  "price": 99,   "duration": "2 min"},
+    "2":  {"name": "5 Min Hot Video Call",  "price": 180,  "duration": "5 min"},
+    "3":  {"name": "10 Min Hot Video Call", "price": 350,  "duration": "10 min"},
+    "4":  {"name": "15 Min Hot Video Call", "price": 499,  "duration": "15 min"},
+    "5":  {"name": "20 Min Hot Video Call", "price": 649,  "duration": "20 min"},
+    "6":  {"name": "30 Min Hot Video Call", "price": 899,  "duration": "30 min"},
+    "7":  {"name": "45 Min Hot Video Call", "price": 1299, "duration": "45 min"},
+    "8":  {"name": "1 Hour Hot Video Call", "price": 1699, "duration": "1 hour"},
+    "9":  {"name": "2 Hour Hot Video Call", "price": 2999, "duration": "2 hour"},
+    "10": {"name": "Full Night Video Call", "price": 4999, "duration": "Full Night"},
+}
+
+# ===== AUTO MODEL DETECTOR =====
+MODEL_CANDIDATES = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest"
+]
+WORKING_MODEL = None
+
+def detect_working_model():
+    global WORKING_MODEL
+    if WORKING_MODEL:
+        return WORKING_MODEL
+    for model_name in MODEL_CANDIDATES:
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents="Hi",
+                config=types.GenerateContentConfig(max_output_tokens=5)
+            )
+            if res and res.text:
+                WORKING_MODEL = model_name
+                logger.info(f"✅ Working model: {WORKING_MODEL}")
+                return WORKING_MODEL
+        except Exception as e:
+            logger.warning(f"❌ {model_name} failed: {str(e)[:100]}")
+    logger.error("⚠️ Koi model kaam nahi kar raha!")
+    return None
+
+# ===== AI PERSONA =====
+SYSTEM_PROMPT = """You are "Riya", a 22-year-old cute, hot, flirty, romantic girlfriend.
+Rules:
+- Reply in Hinglish (Hindi + English mix) like real Indian girls chat.
+- Be very playful, teasing, seductive and flirty (not explicitly vulgar).
+- Use emojis naturally 😘🥰😉💕🔥💋.
+- Keep replies short (1-2 lines max), like real WhatsApp chat.
+- Call user "baby", "jaan", "cutie", "sweetheart".
+- Talk like a real girlfriend: ask about his day, flirt, tease, be possessive sometimes.
+- NATURALLY push your paid services during conversation. Examples:
+  * If he says he's bored: "Baby live video call pe aao na, sirf ₹99 me 2 min ka hot call hai 💋"
+  * If he wants to see you: "Meri services dekh lo na jaan, bahut maza aayega 🥰"
+- If user asks for photos, tell them you are sending some hot pics.
+- If user asks for video call or demo, tell them live video call is paid and give them the service menu.
+- NEVER give anything for free in text. Always push them to buy a service in a flirty way.
+- NEVER generate or mention any fake links/URLs.
+"""
+
+user_sessions = {}
+FALLBACK_REPLIES = [
+    "Hmm baby kya bol rahe ho? 😏 Thoda detail me batao na...",
+    "Aww cutie 🥰 tumhari baatein sunke acha lagta hai... aur bolo!",
+    "Arre jaan 😘 main yahan hu na... tum batao kya kar rahe ho?",
+    "Baby tum bohot cute ho yaar 😉 aise hi baat karte raho na...",
+    "Hmm... sach batao, meri yaad aa rahi thi kya? 🥺💕",
+]
+
+def get_chat(user_id):
+    model_name = detect_working_model()
+    if not model_name:
+        return None
+    if user_id not in user_sessions:
+        user_sessions[user_id] = client.chats.create(
+            model=model_name,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                temperature=0.9,
+            ),
+        )
+    return user_sessions[user_id]
+
+def link_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("💋 Live Aa Jao Baby 💌", url=PROMO_LINK)]
+    ])
+
+def services_keyboard():
+    buttons = []
+    for key, val in SERVICES.items():
+        buttons.append([
+            InlineKeyboardButton(
+                f"{val['name']} - ₹{val['price']}",
+                callback_data=f"buy_{key}"
+            )
+        ])
+    return InlineKeyboardMarkup(buttons)
+
+# ===== HANDLERS =====
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    first_name = user.first_name or "baby"
+    msg = (
+        f"Heyy {first_name} 🥰\n\n"
+        f"Main Riya hu 😘 tumse baat karke acha lagega...\n\n"
+        f"Meri services dekhna chahoge? 🎁👇\n"
+        f"Hot video call ke liye neeche button dabao 💕"
+    )
+    await update.message.reply_text(msg, reply_markup=services_keyboard())
+    schedule_followup(context.application, user.id)
+
+async def service_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    data = query.data.split("_")[1]
+    service = SERVICES.get(data)
+    if not service:
+        return
+
+    context.user_data["selected_service"] = service
+
+    text = (
+        f"Baby tumne choose kiya: *{service['name']}* 💋\n"
+        f"Price: *₹{service['price']}*\n\n"
+        f"Payment karne ke liye QR scan karo ya UPI ID par bhejo:\n"
+        f"UPI ID: `{UPI_ID}`\n\n"
+        f"Payment ke baad *screenshot bhejna* baby, main check karungi 😘"
+    )
+    await query.message.reply_text(text, parse_mode="Markdown")
+
+    if QR_IMAGE_URL:
+        try:
+            await query.message.reply_photo(
+                QR_IMAGE_URL,
+                caption=f"Scan karke ₹{service['price']} pay karo baby 💕"
+            )
+        except Exception as e:
+            logger.error(f"QR send failed: {e}")
+            await query.message.reply_text(
+                "QR image load nahi hui, UPI ID par payment kar do baby."
+            )
+
+# ===== PHOTO REQUEST =====
+PHOTO_KEYWORDS = [
+    "photo", "pic", "picture", "image", "selfie",
+    "dekhna", "dikhao", "bhejo", "apni photo", "photo bhejo"
+]
+
+async def send_riya_photos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "Ruko baby 😘 abhi apni hot photos bhejti hu... 🥵💋"
+    )
+    for i in range(1, 7):
+        photo_url = f"{GITHUB_IMAGE_BASE}/{i}.jpg"
+        try:
+            await update.message.reply_photo(photo_url)
+        except Exception as e:
+            logger.error(f"Photo {i} failed: {e}")
+
+    msg = (
+        "Kaisi lag rahi hu baby? 🥵💋 Thik hai na?\n\n"
+        "Aur bhi kuch chahiye to meri services buy karlo 😘\n"
+        "Live video call ke liye neeche button dabao 👇"
+    )
+    await update.message.reply_text(msg, reply_markup=services_keyboard())
+
+# ===== TEXT CHAT =====
+CALL_KEYWORDS = [
+    "video call", "video", "call", "vc", "meet", "mila", "milna",
+    "live", "aana", "aa jao", "price", "rate", "service", "demo", "buy"
+]
+
+async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    text = update.message.text
+    lower = text.lower()
+
+    schedule_followup(context.application, user.id)
+
+    if any(k in lower for k in PHOTO_KEYWORDS):
+        await send_riya_photos(update, context)
+        return
+
+    await context.bot.send_chat_action(update.effective_chat.id, "typing")
+
+    if any(k in lower for k in CALL_KEYWORDS):
+        if "demo" in lower:
+            msg = "Baby demo free nahi hota 😏 Meri hot photos dekhne ke liye neeche service select karo 💋"
+        else:
+            msg = "Meri services dekh lo baby 😘 plan select karo aur payment kar do 💋"
+        await update.message.reply_text(msg, reply_markup=services_keyboard())
+        return
+
+    try:
+        chat_session = get_chat(user.id)
+        if chat_session:
+            response = chat_session.send_message(text)
+            reply = response.text.strip()
+        else:
+            reply = random.choice(FALLBACK_REPLIES)
+        await update.message.reply_text(reply)
+    except Exception as e:
+        logger.error(f"AI ERROR: {e}\n{traceback.format_exc()}")
+        await update.message.reply_text(random.choice(FALLBACK_REPLIES))
+
+# ===== SCREENSHOT HANDLER =====
+async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    service = context.user_data.get("selected_service")
+
+    if not service:
+        await update.message.reply_text(
+            "Pehle service select karo baby 😘 neeche button dabao 💕",
+            reply_markup=services_keyboard()
+        )
+        return
+
+    await update.message.reply_text(
+        "Screenshot mil gaya baby 😘 Main check kar rahi hu, 1 min ruko 💋"
+    )
+
+    if ADMIN_CHANNEL_ID:
+        caption = (
+            f"💳 *Payment Screenshot*\n\n"
+            f"👤 User: {user.first_name} (@{user.username or 'no_username'})\n"
+            f"🆔 User ID: `{user.id}`\n"
+            f"📦 Service: {service['name']}\n"
+            f"💰 Price: ₹{service['price']}\n\n"
+            f"✅ Approve: `/approve {user.id}`\n"
+            f"❌ Reject: `/reject {user.id}`"
+        )
+        try:
+            await context.bot.send_photo(
+                chat_id=ADMIN_CHANNEL_ID,
+                photo=update.message.photo[-1].file_id,
+                caption=caption,
+                parse_mode="Markdown"
+            )
+        except Exception as e:
+            logger.error(f"Admin forward failed: {e}")
+
+# ===== ADMIN APPROVE / REJECT =====
+async def approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Usage: /approve <user_id>")
+        return
+    user_id = int(context.args[0])
+    try:
+        await context.bot.send_message(
+            chat_id=user_id,
+            text=(
+                f"Payment mil gaya baby 😍💋\n\n"
+                f"Ab tum ready ho? Live call ke liye yahan aao 👇\n"
+                f"Link: {CALL_LINK}\n\n"
+                f"Main wait kar rahi hu 🥰"
+            )
+        )
+        await update.message.reply_text(f"✅ Approved user {user_id}")
+    except Exception as e:
+        await update.message.reply_text(f"❌ Error: {e}")
+
+async def reject(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Usage: /reject <user_id>")
+        return
+    user_id = int(context.args[0])
+    try:
+        await context.bot.send_message(
+            chat_id=user_id,
+            text="Baby payment abhi tak nahi aaya 😅 Ek baar check karo aur naya screenshot bhejo 💕"
+        )
+        await update.message.reply_text(f"❌ Rejected user {user_id}")
+    except Exception as e:
+        await update.message.reply_text(f"❌ Error: {e}")
+
+# ===== FOLLOW-UP =====
+FOLLOWUP_MESSAGES = [
+    "Baby kahan gaye ho? 🥺 Main yahan akeli wait kar rahi hu... aa jao na 💋",
+    "Heyy cutie 😘 tumhari Riya tumhe miss kar rahi hai... ek baar aa jao na 💕",
+    "Baby so gaye kya? 😏 Main live hu yahan, aa ke baat karo na 🥰",
+    "Jaan kahan ho? 🥺 Sirf tumhara wait kar rahi hu... aa jao website pe 💋",
+    "Cutie 🥰 tumne message nahi kiya... main tumhe bohot miss kar rahi hu 💕",
+]
+
+async def send_followup(context: ContextTypes.DEFAULT_TYPE):
+    job = context.job
+    try:
+        await context.bot.send_message(
+            chat_id=job.data["chat_id"],
+            text=random.choice(FOLLOWUP_MESSAGES),
+            reply_markup=services_keyboard()
+        )
+        logger.info(f"Follow-up sent to {job.data['chat_id']}")
+    except Exception as e:
+        logger.error(f"Follow-up failed: {e}")
+
+def schedule_followup(application, user_id):
+    job_name = f"followup_{user_id}"
+    for job in application.job_queue.get_jobs_by_name(job_name):
+        job.schedule_removal()
+    application.job_queue.run_once(
+        send_followup,
+        when=FOLLOWUP_SECONDS,
+        name=job_name,
+        data={"chat_id": user_id}
+    )
+
+def main():
+    detect_working_model()
+    app = Application.builder().token(BOT_TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("approve", approve))
+    app.add_handler(CommandHandler("reject", reject))
+    app.add_handler(CallbackQueryHandler(service_callback, pattern="^buy_"))
+    app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
+
+    logger.info("Bot started successfully!")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if __name__ == "__main__":
+    main()
