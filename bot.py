@@ -2,6 +2,7 @@ import os
 import logging
 import traceback
 import random
+import urllib.parse
 from google import genai
 from google.genai import types
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -23,7 +24,6 @@ ADMIN_CHANNEL_ID = int(os.getenv("ADMIN_CHANNEL_ID", "0"))
 UPI_ID = os.getenv("UPI_ID", "growthindia299@oksbi")
 CALL_LINK = os.getenv("CALL_LINK", PROMO_LINK)
 
-# Naya GitHub repo image base URL
 GITHUB_IMAGE_BASE = os.getenv(
     "GITHUB_IMAGE_BASE",
     "https://raw.githubusercontent.com/zonexz950-hub/Ai_chat_bot/main/images"
@@ -168,29 +168,40 @@ async def service_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["selected_service"] = service
     price = service["price"]
 
+    # Standard UPI link with amount in decimal
+    upi_link = f"upi://pay?pa={UPI_ID}&pn=Riya&am={price}.00&cu=INR"
+    encoded_upi = urllib.parse.quote(upi_link, safe="")
+    
+    # High quality QR code link
+    qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=10&data={encoded_upi}"
+
     text = (
         f"Baby tumne choose kiya: *{service['name']}* 💋\n"
         f"Price: *₹{price}*\n\n"
-        f"Payment karne ke liye QR scan karo ya UPI ID par bhejo:\n"
+        f"Payment karne ke 2 tarike:\n"
+        f"1️⃣ Neeche *QR Scan* karo (ya gallery me save karke scan karo)\n"
+        f"2️⃣ Ya neeche *Pay ₹{price}* wale button pe click karo\n\n"
         f"UPI ID: `{UPI_ID}`\n\n"
         f"Payment ke baad *screenshot bhejna* baby, main check karungi 😘"
     )
-    await query.message.reply_text(text, parse_mode="Markdown")
 
-    # ✅ Dynamic QR - exact amount ke saath (zero cost API)
-    qr_url = (
-        f"https://api.qrserver.com/v1/create-qr-code/"
-        f"?size=300x300&data=upi://pay?pa={UPI_ID}&pn=Riya&am={price}&cu=INR"
-    )
+    # Button for 1-click UPI payment + QR
+    pay_keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton(f"💳 Direct Pay ₹{price}", url=upi_link)]
+    ])
+
+    await query.message.reply_text(text, parse_mode="Markdown", reply_markup=pay_keyboard)
+
     try:
         await query.message.reply_photo(
             qr_url,
-            caption=f"Scan karke ₹{price} pay karo baby 💕"
+            caption=f"📸 Scan karke ₹{price} pay karo baby 💕\n(Amount ₹{price}.00 automatic set ho jayega, bas PIN daalna 😘)"
         )
     except Exception as e:
         logger.error(f"QR send failed: {e}")
         await query.message.reply_text(
-            f"QR load nahi hua, seedha UPI ID par ₹{price} pay kar do baby 💋"
+            f"QR load nahi hua, seedha UPI ID `{UPI_ID}` par ₹{price} pay kar do baby 💋",
+            parse_mode="Markdown"
         )
 
 # ===== PHOTO REQUEST =====
