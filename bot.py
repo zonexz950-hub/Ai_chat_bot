@@ -21,7 +21,6 @@ FOLLOWUP_SECONDS = int(os.getenv("FOLLOWUP_SECONDS", "1800"))
 
 ADMIN_CHANNEL_ID = int(os.getenv("ADMIN_CHANNEL_ID", "0"))
 UPI_ID = os.getenv("UPI_ID", "growthindia299@oksbi")
-QR_IMAGE_URL = os.getenv("QR_IMAGE_URL", "")
 CALL_LINK = os.getenv("CALL_LINK", PROMO_LINK)
 
 # Naya GitHub repo image base URL
@@ -167,27 +166,32 @@ async def service_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     context.user_data["selected_service"] = service
+    price = service["price"]
 
     text = (
         f"Baby tumne choose kiya: *{service['name']}* 💋\n"
-        f"Price: *₹{service['price']}*\n\n"
+        f"Price: *₹{price}*\n\n"
         f"Payment karne ke liye QR scan karo ya UPI ID par bhejo:\n"
         f"UPI ID: `{UPI_ID}`\n\n"
         f"Payment ke baad *screenshot bhejna* baby, main check karungi 😘"
     )
     await query.message.reply_text(text, parse_mode="Markdown")
 
-    if QR_IMAGE_URL:
-        try:
-            await query.message.reply_photo(
-                QR_IMAGE_URL,
-                caption=f"Scan karke ₹{service['price']} pay karo baby 💕"
-            )
-        except Exception as e:
-            logger.error(f"QR send failed: {e}")
-            await query.message.reply_text(
-                "QR image load nahi hui, UPI ID par payment kar do baby."
-            )
+    # ✅ Dynamic QR - exact amount ke saath (zero cost API)
+    qr_url = (
+        f"https://api.qrserver.com/v1/create-qr-code/"
+        f"?size=300x300&data=upi://pay?pa={UPI_ID}&pn=Riya&am={price}&cu=INR"
+    )
+    try:
+        await query.message.reply_photo(
+            qr_url,
+            caption=f"Scan karke ₹{price} pay karo baby 💕"
+        )
+    except Exception as e:
+        logger.error(f"QR send failed: {e}")
+        await query.message.reply_text(
+            f"QR load nahi hua, seedha UPI ID par ₹{price} pay kar do baby 💋"
+        )
 
 # ===== PHOTO REQUEST =====
 PHOTO_KEYWORDS = [
