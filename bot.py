@@ -96,12 +96,10 @@ Rules:
 - Keep replies short (1-2 lines max), like real WhatsApp chat.
 - Call user "baby", "jaan", "cutie", "sweetheart".
 - Talk like a real girlfriend: ask about his day, flirt, tease, be possessive sometimes.
-- NATURALLY push your paid services during conversation. Examples:
-  * If he says he's bored: "Baby live video call pe aao na, sirf ₹99 me 2 min ka hot call hai 💋"
-  * If he wants to see you: "Meri services dekh lo na jaan, bahut maza aayega 🥰"
+- NATURALLY push your paid services during conversation.
 - If user asks for photos, tell them you are sending some hot pics.
-- If user asks for video call or demo, tell them live video call is paid and give them the service menu.
-- NEVER give anything for free in text. Always push them to buy a service in a flirty way.
+- If user asks for video call, QR, payment, or demo, push them to select a service from the menu.
+- NEVER give anything for free. Always push them to buy a service in a flirty way.
 - NEVER generate or mention any fake links/URLs.
 """
 
@@ -144,6 +142,36 @@ def services_keyboard():
         ])
     return InlineKeyboardMarkup(buttons)
 
+# ===== QR SEND HELPER =====
+async def send_qr_to_user(message, service):
+    price = service["price"]
+    upi_link = f"upi://pay?pa={UPI_ID}&pn=Riya&am={price}.00&cu=INR"
+    encoded_upi = urllib.parse.quote(upi_link, safe="")
+    qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=10&data={encoded_upi}"
+
+    text = (
+        f"Baby tumne choose kiya: *{service['name']}* 💋\n"
+        f"Price: *₹{price}*\n\n"
+        f"👉 Neeche QR scan karo (ya photo gallery me save karke UPI app se scan karo)\n"
+        f"👉 Ya UPI ID copy karke pay karo:\n"
+        f"`{UPI_ID}`\n\n"
+        f"⚠️ Amount *₹{price}* automatic set ho jayega, bas PIN daalna 😘\n\n"
+        f"Payment ke baad *screenshot bhejna* baby, main check karungi 💕"
+    )
+    await message.reply_text(text, parse_mode="Markdown")
+
+    try:
+        await message.reply_photo(
+            qr_url,
+            caption=f"📸 Scan karke ₹{price} pay karo baby 💕"
+        )
+    except Exception as e:
+        logger.error(f"QR send failed: {e}")
+        await message.reply_text(
+            f"QR load nahi hua, seedha UPI ID `{UPI_ID}` par ₹{price} pay kar do baby 💋",
+            parse_mode="Markdown"
+        )
+
 # ===== HANDLERS =====
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
@@ -166,43 +194,7 @@ async def service_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     context.user_data["selected_service"] = service
-    price = service["price"]
-
-    # Standard UPI link with amount in decimal
-    upi_link = f"upi://pay?pa={UPI_ID}&pn=Riya&am={price}.00&cu=INR"
-    encoded_upi = urllib.parse.quote(upi_link, safe="")
-    
-    # High quality QR code link
-    qr_url = f"https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=10&data={encoded_upi}"
-
-    text = (
-        f"Baby tumne choose kiya: *{service['name']}* 💋\n"
-        f"Price: *₹{price}*\n\n"
-        f"Payment karne ke 2 tarike:\n"
-        f"1️⃣ Neeche *QR Scan* karo (ya gallery me save karke scan karo)\n"
-        f"2️⃣ Ya neeche *Pay ₹{price}* wale button pe click karo\n\n"
-        f"UPI ID: `{UPI_ID}`\n\n"
-        f"Payment ke baad *screenshot bhejna* baby, main check karungi 😘"
-    )
-
-    # Button for 1-click UPI payment + QR
-    pay_keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"💳 Direct Pay ₹{price}", url=upi_link)]
-    ])
-
-    await query.message.reply_text(text, parse_mode="Markdown", reply_markup=pay_keyboard)
-
-    try:
-        await query.message.reply_photo(
-            qr_url,
-            caption=f"📸 Scan karke ₹{price} pay karo baby 💕\n(Amount ₹{price}.00 automatic set ho jayega, bas PIN daalna 😘)"
-        )
-    except Exception as e:
-        logger.error(f"QR send failed: {e}")
-        await query.message.reply_text(
-            f"QR load nahi hua, seedha UPI ID `{UPI_ID}` par ₹{price} pay kar do baby 💋",
-            parse_mode="Markdown"
-        )
+    await send_qr_to_user(query.message, service)
 
 # ===== PHOTO REQUEST =====
 PHOTO_KEYWORDS = [
@@ -228,11 +220,10 @@ async def send_riya_photos(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     await update.message.reply_text(msg, reply_markup=services_keyboard())
 
-# ===== TEXT CHAT =====
-CALL_KEYWORDS = [
-    "video call", "video", "call", "vc", "meet", "mila", "milna",
-    "live", "aana", "aa jao", "price", "rate", "service", "demo", "buy"
-]
+# ===== KEYWORDS =====
+QR_KEYWORDS = ["qr", "qr code", "qrcode", "payment", "pay", "paisa", "paise", "number", "upi", "gpay", "phonepe", "paytm", "kitna", "rupee", "rupay"]
+PAY_DONE_KEYWORDS = ["payment ho gaya", "payment kr diya", "payment kar diya", "pay kar diya", "pay ho gaya", "kr diya", "kar diya", "ho gaya payment", "screenshot", "paid"]
+CALL_KEYWORDS = ["video call", "video", "call", "vc", "meet", "mila", "milna", "live", "aana", "aa jao", "price", "rate", "service", "demo", "buy"]
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
@@ -241,12 +232,34 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     schedule_followup(context.application, user.id)
 
+    # 1. Photo maange
     if any(k in lower for k in PHOTO_KEYWORDS):
         await send_riya_photos(update, context)
         return
 
+    # 2. Payment ho gaya bole -> screenshot maango
+    if any(k in lower for k in PAY_DONE_KEYWORDS):
+        await update.message.reply_text(
+            "Achha baby payment kar diya? 😍 Jaldi se *payment ka screenshot* bhejo na, main check karti hu 💋"
+        )
+        return
+
+    # 3. QR / payment / number maange -> selected service ka QR bhejo
+    if any(k in lower for k in QR_KEYWORDS):
+        selected = context.user_data.get("selected_service")
+        if not selected:
+            await update.message.reply_text(
+                "Pehle service select karo baby 😘 neeche button se plan choose karo 💕",
+                reply_markup=services_keyboard()
+            )
+            return
+        await update.message.reply_text("Ruko baby 😘 QR bhej rahi hu...")
+        await send_qr_to_user(update.message, selected)
+        return
+
     await context.bot.send_chat_action(update.effective_chat.id, "typing")
 
+    # 4. Call / service / demo
     if any(k in lower for k in CALL_KEYWORDS):
         if "demo" in lower:
             msg = "Baby demo free nahi hota 😏 Meri hot photos dekhne ke liye neeche service select karo 💋"
@@ -255,6 +268,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(msg, reply_markup=services_keyboard())
         return
 
+    # 5. AI chat
     try:
         chat_session = get_chat(user.id)
         if chat_session:
@@ -290,52 +304,87 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🆔 User ID: `{user.id}`\n"
             f"📦 Service: {service['name']}\n"
             f"💰 Price: ₹{service['price']}\n\n"
-            f"✅ Approve: `/approve {user.id}`\n"
-            f"❌ Reject: `/reject {user.id}`"
+            f"Upar ke buttons se Approve ya Reject karo 👆"
         )
+        # Admin ke liye inline buttons
+        admin_kb = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("✅ Approve", callback_data=f"adm_approve_{user.id}"),
+                InlineKeyboardButton("❌ Reject", callback_data=f"adm_reject_{user.id}")
+            ]
+        ])
         try:
             await context.bot.send_photo(
                 chat_id=ADMIN_CHANNEL_ID,
                 photo=update.message.photo[-1].file_id,
                 caption=caption,
-                parse_mode="Markdown"
+                parse_mode="Markdown",
+                reply_markup=admin_kb
             )
         except Exception as e:
             logger.error(f"Admin forward failed: {e}")
 
-# ===== ADMIN APPROVE / REJECT =====
+# ===== ADMIN INLINE BUTTON HANDLER =====
+async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    parts = query.data.split("_")
+    action = parts[1]
+    user_id = int(parts[2])
+
+    if action == "approve":
+        try:
+            await context.bot.send_message(
+                chat_id=user_id,
+                text=(
+                    f"Payment mil gaya baby 😍💋\n\n"
+                    f"Ab tum ready ho? Live call ke liye yahan aao 👇\n"
+                    f"Link: {CALL_LINK}\n\n"
+                    f"Main wait kar rahi hu 🥰"
+                )
+            )
+            await query.edit_message_caption(
+                caption=query.message.caption + "\n\n✅ *APPROVED*",
+                parse_mode="Markdown"
+            )
+        except Exception as e:
+            logger.error(f"Approve error: {e}")
+
+    elif action == "reject":
+        try:
+            await context.bot.send_message(
+                chat_id=user_id,
+                text="Baby payment abhi tak nahi aaya 😅 Ek baar check karo aur naya screenshot bhejo 💕"
+            )
+            await query.edit_message_caption(
+                caption=query.message.caption + "\n\n❌ *REJECTED*",
+                parse_mode="Markdown"
+            )
+        except Exception as e:
+            logger.error(f"Reject error: {e}")
+
+# ===== MANUAL COMMANDS (backup) =====
 async def approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("Usage: /approve <user_id>")
         return
     user_id = int(context.args[0])
-    try:
-        await context.bot.send_message(
-            chat_id=user_id,
-            text=(
-                f"Payment mil gaya baby 😍💋\n\n"
-                f"Ab tum ready ho? Live call ke liye yahan aao 👇\n"
-                f"Link: {CALL_LINK}\n\n"
-                f"Main wait kar rahi hu 🥰"
-            )
-        )
-        await update.message.reply_text(f"✅ Approved user {user_id}")
-    except Exception as e:
-        await update.message.reply_text(f"❌ Error: {e}")
+    await context.bot.send_message(
+        chat_id=user_id,
+        text=f"Payment mil gaya baby 😍💋\nLive call link: {CALL_LINK}"
+    )
+    await update.message.reply_text(f"✅ Approved user {user_id}")
 
 async def reject(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("Usage: /reject <user_id>")
         return
     user_id = int(context.args[0])
-    try:
-        await context.bot.send_message(
-            chat_id=user_id,
-            text="Baby payment abhi tak nahi aaya 😅 Ek baar check karo aur naya screenshot bhejo 💕"
-        )
-        await update.message.reply_text(f"❌ Rejected user {user_id}")
-    except Exception as e:
-        await update.message.reply_text(f"❌ Error: {e}")
+    await context.bot.send_message(
+        chat_id=user_id,
+        text="Baby payment abhi tak nahi aaya 😅 Naya screenshot bhejo 💕"
+    )
+    await update.message.reply_text(f"❌ Rejected user {user_id}")
 
 # ===== FOLLOW-UP =====
 FOLLOWUP_MESSAGES = [
@@ -354,7 +403,6 @@ async def send_followup(context: ContextTypes.DEFAULT_TYPE):
             text=random.choice(FOLLOWUP_MESSAGES),
             reply_markup=services_keyboard()
         )
-        logger.info(f"Follow-up sent to {job.data['chat_id']}")
     except Exception as e:
         logger.error(f"Follow-up failed: {e}")
 
@@ -377,6 +425,7 @@ def main():
     app.add_handler(CommandHandler("approve", approve))
     app.add_handler(CommandHandler("reject", reject))
     app.add_handler(CallbackQueryHandler(service_callback, pattern="^buy_"))
+    app.add_handler(CallbackQueryHandler(admin_callback, pattern="^adm_"))
     app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 
