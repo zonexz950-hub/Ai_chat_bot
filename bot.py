@@ -126,11 +126,6 @@ def get_chat(user_id):
         )
     return user_sessions[user_id]
 
-def link_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💋 Live Aa Jao Baby 💌", url=PROMO_LINK)]
-    ])
-
 def services_keyboard():
     buttons = []
     for key, val in SERVICES.items():
@@ -174,6 +169,8 @@ async def send_qr_to_user(message, service):
 
 # ===== HANDLERS =====
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.effective_user:
+        return
     user = update.effective_user
     first_name = user.first_name or "baby"
     msg = (
@@ -199,7 +196,7 @@ async def service_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ===== PHOTO REQUEST =====
 PHOTO_KEYWORDS = [
     "photo", "pic", "picture", "image", "selfie",
-    "dekhna", "dikhao", "bhejo", "apni photo", "photo bhejo"
+    "dekhna", "dikhao", "bhejo", "apni photo", "photo bhejo", "chut"
 ]
 
 async def send_riya_photos(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -226,25 +223,26 @@ PAY_DONE_KEYWORDS = ["payment ho gaya", "payment kr diya", "payment kar diya", "
 CALL_KEYWORDS = ["video call", "video", "call", "vc", "meet", "mila", "milna", "live", "aana", "aa jao", "price", "rate", "service", "demo", "buy"]
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # FIX: NoneType error se bachne ke liye check
+    if not update.message or not update.message.text:
+        return
+
     user = update.effective_user
     text = update.message.text
     lower = text.lower()
 
     schedule_followup(context.application, user.id)
 
-    # 1. Photo maange
     if any(k in lower for k in PHOTO_KEYWORDS):
         await send_riya_photos(update, context)
         return
 
-    # 2. Payment ho gaya bole -> screenshot maango
     if any(k in lower for k in PAY_DONE_KEYWORDS):
         await update.message.reply_text(
             "Achha baby payment kar diya? 😍 Jaldi se *payment ka screenshot* bhejo na, main check karti hu 💋"
         )
         return
 
-    # 3. QR / payment / number maange -> selected service ka QR bhejo
     if any(k in lower for k in QR_KEYWORDS):
         selected = context.user_data.get("selected_service")
         if not selected:
@@ -259,7 +257,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await context.bot.send_chat_action(update.effective_chat.id, "typing")
 
-    # 4. Call / service / demo
     if any(k in lower for k in CALL_KEYWORDS):
         if "demo" in lower:
             msg = "Baby demo free nahi hota 😏 Meri hot photos dekhne ke liye neeche service select karo 💋"
@@ -268,7 +265,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(msg, reply_markup=services_keyboard())
         return
 
-    # 5. AI chat
     try:
         chat_session = get_chat(user.id)
         if chat_session:
@@ -283,6 +279,9 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ===== SCREENSHOT HANDLER =====
 async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.effective_user:
+        return
+
     user = update.effective_user
     service = context.user_data.get("selected_service")
 
@@ -297,32 +296,43 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Screenshot mil gaya baby 😘 Main check kar rahi hu, 1 min ruko 💋"
     )
 
-    if ADMIN_CHANNEL_ID:
-        caption = (
-            f"💳 *Payment Screenshot*\n\n"
-            f"👤 User: {user.first_name} (@{user.username or 'no_username'})\n"
-            f"🆔 User ID: `{user.id}`\n"
-            f"📦 Service: {service['name']}\n"
-            f"💰 Price: ₹{service['price']}\n\n"
-            f"Upar ke buttons se Approve ya Reject karo 👆"
+    # Check karo ADMIN_CHANNEL_ID set hai ya nahi
+    if not ADMIN_CHANNEL_ID or ADMIN_CHANNEL_ID == 0:
+        logger.error("❌ ADMIN_CHANNEL_ID set nahi hai! Railway Variables check karo.")
+        await update.message.reply_text("Admin se baat kar rahi hu baby, thoda wait karo 😅")
+        return
+
+    caption = (
+        f"💳 *Payment Screenshot*\n\n"
+        f"👤 User: {user.first_name} (@{user.username or 'no_username'})\n"
+        f"🆔 User ID: `{user.id}`\n"
+        f"📦 Service: {service['name']}\n"
+        f"⏱ Duration: {service['duration']}\n"
+        f"💰 Price: ₹{service['price']}\n\n"
+        f"Upar ke buttons se Approve ya Reject karo 👆"
+    )
+    admin_kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Approve", callback_data=f"adm_approve_{user.id}"),
+            InlineKeyboardButton("❌ Reject", callback_data=f"adm_reject_{user.id}")
+        ]
+    ])
+
+    try:
+        file_id = update.message.photo[-1].file_id
+        await context.bot.send_photo(
+            chat_id=ADMIN_CHANNEL_ID,
+            photo=file_id,
+            caption=caption,
+            parse_mode="Markdown",
+            reply_markup=admin_kb
         )
-        # Admin ke liye inline buttons
-        admin_kb = InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("✅ Approve", callback_data=f"adm_approve_{user.id}"),
-                InlineKeyboardButton("❌ Reject", callback_data=f"adm_reject_{user.id}")
-            ]
-        ])
-        try:
-            await context.bot.send_photo(
-                chat_id=ADMIN_CHANNEL_ID,
-                photo=update.message.photo[-1].file_id,
-                caption=caption,
-                parse_mode="Markdown",
-                reply_markup=admin_kb
-            )
-        except Exception as e:
-            logger.error(f"Admin forward failed: {e}")
+        logger.info(f"✅ Screenshot forwarded to admin channel {ADMIN_CHANNEL_ID}")
+    except Exception as e:
+        logger.error(f"❌ Admin forward failed: {e}")
+        await update.message.reply_text(
+            "Screenshot admin tak nahi pahuncha 😅 Thoda wait karo baby, main check kar rahi hu."
+        )
 
 # ===== ADMIN INLINE BUTTON HANDLER =====
 async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -343,10 +353,14 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"Main wait kar rahi hu 🥰"
                 )
             )
-            await query.edit_message_caption(
-                caption=query.message.caption + "\n\n✅ *APPROVED*",
-                parse_mode="Markdown"
-            )
+            try:
+                await query.edit_message_caption(
+                    caption=query.message.caption + "\n\n✅ *APPROVED*",
+                    parse_mode="Markdown"
+                )
+            except Exception:
+                pass
+            logger.info(f"✅ Approved user {user_id}")
         except Exception as e:
             logger.error(f"Approve error: {e}")
 
@@ -356,10 +370,14 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 chat_id=user_id,
                 text="Baby payment abhi tak nahi aaya 😅 Ek baar check karo aur naya screenshot bhejo 💕"
             )
-            await query.edit_message_caption(
-                caption=query.message.caption + "\n\n❌ *REJECTED*",
-                parse_mode="Markdown"
-            )
+            try:
+                await query.edit_message_caption(
+                    caption=query.message.caption + "\n\n❌ *REJECTED*",
+                    parse_mode="Markdown"
+                )
+            except Exception:
+                pass
+            logger.info(f"❌ Rejected user {user_id}")
         except Exception as e:
             logger.error(f"Reject error: {e}")
 
@@ -418,6 +436,9 @@ def schedule_followup(application, user_id):
     )
 
 def main():
+    logger.info(f"ADMIN_CHANNEL_ID loaded: {ADMIN_CHANNEL_ID}")
+    if ADMIN_CHANNEL_ID == 0:
+        logger.error("🚨 ADMIN_CHANNEL_ID set nahi hai! Screenshot forward nahi hoga.")
     detect_working_model()
     app = Application.builder().token(BOT_TOKEN).build()
 
