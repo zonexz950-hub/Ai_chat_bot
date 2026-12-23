@@ -23,7 +23,7 @@ PROMO_LINK = os.getenv("PROMO_LINK", "https://bio.site/Sona_servishdg")
 FOLLOWUP_SECONDS = int(os.getenv("FOLLOWUP_SECONDS", "1800"))
 
 ADMIN_CHANNEL_ID = int(os.getenv("ADMIN_CHANNEL_ID", "0"))
-ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", "0")) # Tumhara personal Telegram ID
+ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", "0"))
 UPI_ID = os.getenv("UPI_ID", "growthindia299@oksbi")
 CALL_LINK = os.getenv("CALL_LINK", PROMO_LINK)
 
@@ -43,7 +43,7 @@ client = genai.Client(
     http_options=types.HttpOptions(api_version="v1beta")
 )
 
-# ===== USER DATABASE (SQLite) =====
+# ===== USER DATABASE =====
 conn = sqlite3.connect("users.db", check_same_thread=False)
 cursor = conn.cursor()
 cursor.execute("""
@@ -205,7 +205,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.effective_user:
         return
     user = update.effective_user
-    save_user(user)  # Save user to DB
+    save_user(user)
 
     first_name = user.first_name or "baby"
     msg = (
@@ -271,7 +271,7 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     user = update.effective_user
-    save_user(user)  # Message bhejne par bhi save karo
+    save_user(user)
 
     text = update.message.text
     lower = text.lower()
@@ -453,17 +453,15 @@ async def reject(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     await update.message.reply_text(f"❌ Rejected user {user_id}")
 
-# ===== ADMIN: USERS COUNT & LIST =====
+# ===== ADMIN: USERS & BROADCAST =====
 async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if ADMIN_USER_ID != 0 and update.effective_user.id != ADMIN_USER_ID:
-        return  # Sirf admin dekh sakta hai
-
+        return
     users = get_all_users()
     total = len(users)
     if total == 0:
         await update.message.reply_text("Abhi tak koi user ne start nahi kiya.")
         return
-
     text = f"👥 Total Users: {total}\n\n"
     for i, (uid, fname, uname) in enumerate(users[:50], 1):
         text += f"{i}. {fname} | @{uname} | `{uid}`\n"
@@ -471,12 +469,9 @@ async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text += f"\n... aur {total - 50} users"
     await update.message.reply_text(text, parse_mode="Markdown")
 
-# ===== ADMIN: BROADCAST =====
 async def broadcast_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if ADMIN_USER_ID != 0 and update.effective_user.id != ADMIN_USER_ID:
         return
-
-    # Agar message command ke saath diya hai to wahi bhejo
     if context.args:
         msg_text = " ".join(context.args)
         users = get_all_users()
@@ -486,13 +481,13 @@ async def broadcast_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             try:
                 await context.bot.send_message(chat_id=uid, text=msg_text)
                 sent += 1
-                await asyncio.sleep(0.5)  # Spam se bachne ke liye delay
+                await asyncio.sleep(0.5)
             except Exception:
                 failed += 1
         await update.message.reply_text(f"✅ Sent: {sent} | ❌ Failed: {failed}")
     else:
         await update.message.reply_text(
-            "Usage: `/broadcast <message>`\nExample: `/broadcast Meri nayi service aayi hai, check karo!`",
+            "Usage: `/broadcast <message>`\nExample: `/broadcast Meri nayi service aayi hai!`",
             parse_mode="Markdown"
         )
 
@@ -527,6 +522,7 @@ def schedule_followup(application, user_id):
         data={"chat_id": user_id}
     )
 
+# ===== MAIN =====
 def main():
     logger.info(f"ADMIN_CHANNEL_ID loaded: {ADMIN_CHANNEL_ID}")
     logger.info(f"ADMIN_USER_ID loaded: {ADMIN_USER_ID}")
@@ -541,4 +537,9 @@ def main():
     app.add_handler(CommandHandler("users", users_cmd))
     app.add_handler(CommandHandler("broadcast", broadcast_cmd))
     app.add_handler(CallbackQueryHandler(service_callback, pattern="^buy_"))
-    app.add_handler(CallbackQueryHandler(admin_callback, patte
+    app.add_handler(CallbackQueryHandler(admin_callback, pattern="^adm_"))
+    app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
+
+    logger.info("Bot started successfully!")
+    app.run_polling(allowed_updates=Update.
