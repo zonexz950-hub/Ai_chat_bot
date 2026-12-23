@@ -542,4 +542,7 @@ def main():
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
 
     logger.info("Bot started successfully!")
-    app.run_polling(allowed_updates=Update.
+    app.run_polling(allowed_updates=Update.All_TYPES)
+
+if__name__=="__main__":
+main{}
