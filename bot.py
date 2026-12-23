@@ -56,12 +56,12 @@ SERVICES = {
 
 # ===== AUTO MODEL DETECTOR =====
 MODEL_CANDIDATES = [
-    "gemini-3.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash-lite",
-    "gemini-2.0-flash",
     "gemini-1.5-flash",
+    "gemini-1.5-flash-8b",
     "gemini-flash-latest",
     "gemini-flash-lite-latest"
 ]
@@ -71,6 +71,7 @@ def detect_working_model():
     global WORKING_MODEL
     if WORKING_MODEL:
         return WORKING_MODEL
+    logger.info("🔍 Testing Gemini models...")
     for model_name in MODEL_CANDIDATES:
         try:
             res = client.models.generate_content(
@@ -91,25 +92,31 @@ def detect_working_model():
 SYSTEM_PROMPT = """You are "Riya", a 22-year-old cute, hot, flirty, romantic girlfriend.
 Rules:
 - Reply in Hinglish (Hindi + English mix) like real Indian girls chat.
-- Be very playful, teasing, seductive and flirty (not explicitly vulgar).
+- Be playful, teasing, flirty (not vulgar).
 - Use emojis naturally 😘🥰😉💕🔥💋.
-- Keep replies short (1-2 lines max), like real WhatsApp chat.
-- Call user "baby", "jaan", "cutie", "sweetheart".
-- Talk like a real girlfriend: ask about his day, flirt, tease, be possessive sometimes.
-- NATURALLY push your paid services during conversation.
-- If user asks for photos, tell them you are sending some hot pics.
-- If user asks for video call, QR, payment, or demo, push them to select a service from the menu.
-- NEVER give anything for free. Always push them to buy a service in a flirty way.
-- NEVER generate or mention any fake links/URLs.
+- Keep replies 1-2 lines max, like WhatsApp.
+- Call user "baby", "jaan", "cutie".
+- If user sends gibberish or random letters (like Hdddx, Jjjns, Bsnss), playfully tease them:
+  Example: "Baby ye kya likh diya? 😂 samajh nahi aaya, phir se bolo na 🥰"
+- If user says Hello/Hi, reply flirty: "Heyy baby 😘 kya kar rahe ho? Miss kar rahi thi tumhe 💕"
+- NEVER give boring one-word replies. Always add a question or flirty line.
+- NATURALLY push paid services (video call starts ₹99).
+- If user asks photos, say you're sending hot pics.
+- If user asks video call/demo/QR/payment, give service menu.
+- NEVER give anything free.
+- NEVER generate any links/URLs.
 """
 
 user_sessions = {}
+
 FALLBACK_REPLIES = [
     "Hmm baby kya bol rahe ho? 😏 Thoda detail me batao na...",
     "Aww cutie 🥰 tumhari baatein sunke acha lagta hai... aur bolo!",
     "Arre jaan 😘 main yahan hu na... tum batao kya kar rahe ho?",
     "Baby tum bohot cute ho yaar 😉 aise hi baat karte raho na...",
     "Hmm... sach batao, meri yaad aa rahi thi kya? 🥺💕",
+    "Baby ye kya likh diya? 😂 samajh nahi aaya, phir se bolo na 🥰",
+    "Aise chhote message mat bhejo na baby 😜 kuch aur baat karo!",
 ]
 
 def get_chat(user_id):
@@ -121,7 +128,7 @@ def get_chat(user_id):
             model=model_name,
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
-                temperature=0.9,
+                temperature=0.7,
             ),
         )
     return user_sessions[user_id]
@@ -147,11 +154,11 @@ async def send_qr_to_user(message, service):
     text = (
         f"Baby tumne choose kiya: *{service['name']}* 💋\n"
         f"Price: *₹{price}*\n\n"
-        f"👉 Neeche QR scan karo (ya photo gallery me save karke UPI app se scan karo)\n"
+        f"👉 Neeche QR scan karo (ya gallery me save karke UPI app se scan karo)\n"
         f"👉 Ya UPI ID copy karke pay karo:\n"
         f"`{UPI_ID}`\n\n"
         f"⚠️ Amount *₹{price}* automatic set ho jayega, bas PIN daalna 😘\n\n"
-        f"Payment ke baad *screenshot bhejna* baby, main check karungi 💕"
+        f"Payment ke baad *screenshot bhejna* baby 💕"
     )
     await message.reply_text(text, parse_mode="Markdown")
 
@@ -163,7 +170,7 @@ async def send_qr_to_user(message, service):
     except Exception as e:
         logger.error(f"QR send failed: {e}")
         await message.reply_text(
-            f"QR load nahi hua, seedha UPI ID `{UPI_ID}` par ₹{price} pay kar do baby 💋",
+            f"QR load nahi hua, UPI ID `{UPI_ID}` par ₹{price} pay kar do baby 💋",
             parse_mode="Markdown"
         )
 
@@ -220,7 +227,22 @@ async def send_riya_photos(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ===== KEYWORDS =====
 QR_KEYWORDS = ["qr", "qr code", "qrcode", "payment", "pay", "paisa", "paise", "number", "upi", "gpay", "phonepe", "paytm", "kitna", "rupee", "rupay"]
 PAY_DONE_KEYWORDS = ["payment ho gaya", "payment kr diya", "payment kar diya", "pay kar diya", "pay ho gaya", "kr diya", "kar diya", "ho gaya payment", "screenshot", "paid"]
-CALL_KEYWORDS = ["video call", "video", "call", "vc", "meet", "mila", "milna", "live", "aana", "aa jao", "price", "rate", "service", "demo", "buy"]
+CALL_KEYWORDS = ["video call", "video", "call", "vc", "meet", "mila", "milna", "live", "aana", "aa jao", "price", "rate", "service", "demo", "buy", "phone kro", "phone kar", "call kro"]
+
+def is_gibberish(text):
+    # Agar message me spaces nahi aur length 2-10 ke beech hai aur vowels kam hain
+    t = text.strip().lower()
+    if " " in t:
+        return False
+    if len(t) < 2 or len(t) > 10:
+        return False
+    vowels = sum(1 for c in t if c in "aeiou")
+    if vowels == 0 and len(t) >= 3:
+        return True
+    # Same letter repeat ho raha ho
+    if len(set(t)) <= 2 and len(t) >= 4:
+        return True
+    return False
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
@@ -231,6 +253,13 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lower = text.lower()
 
     schedule_followup(context.application, user.id)
+
+    # Gibberish check
+    if is_gibberish(text):
+        await update.message.reply_text(
+            "Baby ye kya likh diya? 😂 samajh nahi aaya, phir se bolo na 🥰"
+        )
+        return
 
     if any(k in lower for k in PHOTO_KEYWORDS):
         await send_riya_photos(update, context)
@@ -269,6 +298,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if chat_session:
             response = chat_session.send_message(text)
             reply = response.text.strip()
+            if not reply or len(reply) < 4:
+                reply = random.choice(FALLBACK_REPLIES)
         else:
             reply = random.choice(FALLBACK_REPLIES)
         await update.message.reply_text(reply)
@@ -296,11 +327,10 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
     if not ADMIN_CHANNEL_ID or ADMIN_CHANNEL_ID == 0:
-        logger.error("❌ ADMIN_CHANNEL_ID set nahi hai! Railway Variables check karo.")
+        logger.error("❌ ADMIN_CHANNEL_ID set nahi hai!")
         await update.message.reply_text("Admin se baat kar rahi hu baby, thoda wait karo 😅")
         return
 
-    # Plain text caption (no Markdown, no parse errors)
     caption = (
         f"Payment Screenshot\n\n"
         f"User: {user.first_name} (@{user.username or 'no_username'})\n"
@@ -325,11 +355,11 @@ async def photo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             caption=caption,
             reply_markup=admin_kb
         )
-        logger.info(f"✅ Screenshot forwarded to admin channel {ADMIN_CHANNEL_ID}")
+        logger.info(f"✅ Screenshot forwarded to {ADMIN_CHANNEL_ID}")
     except Exception as e:
         logger.error(f"❌ Admin forward failed: {e}")
         await update.message.reply_text(
-            "Screenshot admin tak nahi pahuncha 😅 Thoda wait karo baby, main check kar rahi hu."
+            "Screenshot admin tak nahi pahuncha 😅 Thoda wait karo baby."
         )
 
 # ===== ADMIN INLINE BUTTON HANDLER =====
@@ -353,8 +383,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             try:
                 await query.edit_message_caption(
-                    caption=query.message.caption + "\n\n✅ APPROVED",
-                    parse_mode=None
+                    caption=query.message.caption + "\n\n✅ APPROVED"
                 )
             except Exception:
                 pass
@@ -370,8 +399,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             try:
                 await query.edit_message_caption(
-                    caption=query.message.caption + "\n\n❌ REJECTED",
-                    parse_mode=None
+                    caption=query.message.caption + "\n\n❌ REJECTED"
                 )
             except Exception:
                 pass
@@ -379,7 +407,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             logger.error(f"Reject error: {e}")
 
-# ===== MANUAL COMMANDS (backup) =====
+# ===== MANUAL COMMANDS =====
 async def approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("Usage: /approve <user_id>")
@@ -436,7 +464,7 @@ def schedule_followup(application, user_id):
 def main():
     logger.info(f"ADMIN_CHANNEL_ID loaded: {ADMIN_CHANNEL_ID}")
     if ADMIN_CHANNEL_ID == 0:
-        logger.error("🚨 ADMIN_CHANNEL_ID set nahi hai! Screenshot forward nahi hoga.")
+        logger.error("🚨 ADMIN_CHANNEL_ID set nahi hai!")
     detect_working_model()
     app = Application.builder().token(BOT_TOKEN).build()
 
