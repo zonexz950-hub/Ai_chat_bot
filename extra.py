@@ -19,8 +19,14 @@ cursor.execute("""
 conn.commit()
 
 def save_user(user):
-    cursor.execute("INSERT OR REPLACE INTO users VALUES (?, ?, ?)", (user.id, user.first_name or "Unknown", user.username or "no_username"))
-    conn.commit()
+    try:
+        cursor.execute(
+            "INSERT OR REPLACE INTO users (user_id, first_name, username) VALUES (?, ?, ?)",
+            (user.id, user.first_name or "Unknown", user.username or "no_username")
+        )
+        conn.commit()
+    except Exception as e:
+        logger.error(f"Save user error: {e}")
 
 def get_all_users():
     cursor.execute("SELECT user_id, first_name, username FROM users")
@@ -28,26 +34,38 @@ def get_all_users():
 
 def register_extra_handlers(app, admin_id):
     async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        if admin_id and update.effective_user.id != admin_id: return
+        if admin_id and update.effective_user.id != admin_id:
+            return
         users = get_all_users()
-        if not users: return await update.message.reply_text("Koi user nahi hai abhi.")
-        text = f"👥 Total Users: {len(users)}\n\n" + "\n".join([f"{i}. {f} | @{u} | {i_id}" for i, (i_id, f, u) in enumerate(users[:50], 1)])
+        if not users:
+            await update.message.reply_text("Koi user nahi hai abhi.")
+            return
+        text = f"👥 Total Users: {len(users)}\n\n"
+        for i, (uid, fname, uname) in enumerate(users[:50], 1):
+            text += f"{i}. {fname} | @{uname} | {uid}\n"
+        if len(users) > 50:
+            text += f"\n... aur {len(users) - 50} users"
         await update.message.reply_text(text)
 
     async def broadcast_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        if admin_id and update.effective_user.id != admin_id: return
-        if not context.args: return await update.message.reply_text("Usage: /broadcast <message>")
+        if admin_id and update.effective_user.id != admin_id:
+            return
+        if not context.args:
+            await update.message.reply_text("Usage: /broadcast <message>")
+            return
         msg = " ".join(context.args)
         users = get_all_users()
         await update.message.reply_text(f"📤 Broadcasting to {len(users)} users...")
         sent = 0
+        failed = 0
         for uid, _, _ in users:
             try:
                 await context.bot.send_message(chat_id=uid, text=msg)
                 sent += 1
                 await asyncio.sleep(0.5)
-            except: pass
-        await update.message.reply_text(f"✅ Sent: {sent}")
+            except Exception:
+                failed += 1
+        await update.message.reply_text(f"✅ Sent: {sent} | ❌ Failed: {failed}")
 
     app.add_handler(CommandHandler("users", users_cmd))
     app.add_handler(CommandHandler("broadcast", broadcast_cmd))
