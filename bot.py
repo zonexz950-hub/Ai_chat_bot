@@ -54,14 +54,12 @@ SERVICES = {
     "10": {"name": "Full Night Video Call", "price": 4999, "duration": "Full Night"},
 }
 
-# ===== AUTO MODEL DETECTOR =====
+# ===== AUTO MODEL DETECTOR (Naye active models) =====
 MODEL_CANDIDATES = [
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-1.5-flash",
-    "gemini-1.5-flash-8b",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
     "gemini-flash-latest",
     "gemini-flash-lite-latest"
 ]
@@ -230,7 +228,6 @@ PAY_DONE_KEYWORDS = ["payment ho gaya", "payment kr diya", "payment kar diya", "
 CALL_KEYWORDS = ["video call", "video", "call", "vc", "meet", "mila", "milna", "live", "aana", "aa jao", "price", "rate", "service", "demo", "buy", "phone kro", "phone kar", "call kro"]
 
 def is_gibberish(text):
-    # Agar message me spaces nahi aur length 2-10 ke beech hai aur vowels kam hain
     t = text.strip().lower()
     if " " in t:
         return False
@@ -239,7 +236,6 @@ def is_gibberish(text):
     vowels = sum(1 for c in t if c in "aeiou")
     if vowels == 0 and len(t) >= 3:
         return True
-    # Same letter repeat ho raha ho
     if len(set(t)) <= 2 and len(t) >= 4:
         return True
     return False
@@ -254,7 +250,6 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     schedule_followup(context.application, user.id)
 
-    # Gibberish check
     if is_gibberish(text):
         await update.message.reply_text(
             "Baby ye kya likh diya? 😂 samajh nahi aaya, phir se bolo na 🥰"
