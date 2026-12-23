@@ -3,6 +3,8 @@ import logging
 import traceback
 import random
 import urllib.parse
+import sqlite3
+import asyncio
 from google import genai
 from google.genai import types
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -21,6 +23,7 @@ PROMO_LINK = os.getenv("PROMO_LINK", "https://bio.site/Sona_servishdg")
 FOLLOWUP_SECONDS = int(os.getenv("FOLLOWUP_SECONDS", "1800"))
 
 ADMIN_CHANNEL_ID = int(os.getenv("ADMIN_CHANNEL_ID", "0"))
+ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", "0")) # Tumhara personal Telegram ID
 UPI_ID = os.getenv("UPI_ID", "growthindia299@oksbi")
 CALL_LINK = os.getenv("CALL_LINK", PROMO_LINK)
 
@@ -40,6 +43,32 @@ client = genai.Client(
     http_options=types.HttpOptions(api_version="v1beta")
 )
 
+# ===== USER DATABASE (SQLite) =====
+conn = sqlite3.connect("users.db", check_same_thread=False)
+cursor = conn.cursor()
+cursor.execute("""
+    CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY,
+        first_name TEXT,
+        username TEXT
+    )
+""")
+conn.commit()
+
+def save_user(user):
+    try:
+        cursor.execute(
+            "INSERT OR REPLACE INTO users (user_id, first_name, username) VALUES (?, ?, ?)",
+            (user.id, user.first_name or "Unknown", user.username or "no_username")
+        )
+        conn.commit()
+    except Exception as e:
+        logger.error(f"DB save error: {e}")
+
+def get_all_users():
+    cursor.execute("SELECT user_id, first_name, username FROM users")
+    return cursor.fetchall()
+
 # ===== 10 SERVICES =====
 SERVICES = {
     "1":  {"name": "2 Min Hot Video Call",  "price": 99,   "duration": "2 min"},
@@ -54,7 +83,7 @@ SERVICES = {
     "10": {"name": "Full Night Video Call", "price": 4999, "duration": "Full Night"},
 }
 
-# ===== AUTO MODEL DETECTOR (Naye active models) =====
+# ===== AUTO MODEL DETECTOR =====
 MODEL_CANDIDATES = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
@@ -94,9 +123,8 @@ Rules:
 - Use emojis naturally 😘🥰😉💕🔥💋.
 - Keep replies 1-2 lines max, like WhatsApp.
 - Call user "baby", "jaan", "cutie".
-- If user sends gibberish or random letters (like Hdddx, Jjjns, Bsnss), playfully tease them:
-  Example: "Baby ye kya likh diya? 😂 samajh nahi aaya, phir se bolo na 🥰"
-- If user says Hello/Hi, reply flirty: "Heyy baby 😘 kya kar rahe ho? Miss kar rahi thi tumhe 💕"
+- If user sends gibberish or random letters, playfully tease them.
+- If user says Hello/Hi, reply flirty.
 - NEVER give boring one-word replies. Always add a question or flirty line.
 - NATURALLY push paid services (video call starts ₹99).
 - If user asks photos, say you're sending hot pics.
@@ -177,6 +205,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.effective_user:
         return
     user = update.effective_user
+    save_user(user)  # Save user to DB
+
     first_name = user.first_name or "baby"
     msg = (
         f"Heyy {first_name} 🥰\n\n"
@@ -229,15 +259,11 @@ CALL_KEYWORDS = ["video call", "video", "call", "vc", "meet", "mila", "milna", "
 
 def is_gibberish(text):
     t = text.strip().lower()
-    if " " in t:
-        return False
-    if len(t) < 2 or len(t) > 10:
-        return False
+    if " " in t: return False
+    if len(t) < 2 or len(t) > 10: return False
     vowels = sum(1 for c in t if c in "aeiou")
-    if vowels == 0 and len(t) >= 3:
-        return True
-    if len(set(t)) <= 2 and len(t) >= 4:
-        return True
+    if vowels == 0 and len(t) >= 3: return True
+    if len(set(t)) <= 2 and len(t) >= 4: return True
     return False
 
 async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -245,6 +271,8 @@ async def chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     user = update.effective_user
+    save_user(user)  # Message bhejne par bhi save karo
+
     text = update.message.text
     lower = text.lower()
 
@@ -402,7 +430,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             logger.error(f"Reject error: {e}")
 
-# ===== MANUAL COMMANDS =====
+# ===== ADMIN MANUAL COMMANDS =====
 async def approve(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("Usage: /approve <user_id>")
@@ -424,6 +452,49 @@ async def reject(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text="Baby payment abhi tak nahi aaya 😅 Naya screenshot bhejo 💕"
     )
     await update.message.reply_text(f"❌ Rejected user {user_id}")
+
+# ===== ADMIN: USERS COUNT & LIST =====
+async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if ADMIN_USER_ID != 0 and update.effective_user.id != ADMIN_USER_ID:
+        return  # Sirf admin dekh sakta hai
+
+    users = get_all_users()
+    total = len(users)
+    if total == 0:
+        await update.message.reply_text("Abhi tak koi user ne start nahi kiya.")
+        return
+
+    text = f"👥 Total Users: {total}\n\n"
+    for i, (uid, fname, uname) in enumerate(users[:50], 1):
+        text += f"{i}. {fname} | @{uname} | `{uid}`\n"
+    if total > 50:
+        text += f"\n... aur {total - 50} users"
+    await update.message.reply_text(text, parse_mode="Markdown")
+
+# ===== ADMIN: BROADCAST =====
+async def broadcast_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if ADMIN_USER_ID != 0 and update.effective_user.id != ADMIN_USER_ID:
+        return
+
+    # Agar message command ke saath diya hai to wahi bhejo
+    if context.args:
+        msg_text = " ".join(context.args)
+        users = get_all_users()
+        await update.message.reply_text(f"📤 Broadcasting to {len(users)} users...")
+        sent, failed = 0, 0
+        for uid, _, _ in users:
+            try:
+                await context.bot.send_message(chat_id=uid, text=msg_text)
+                sent += 1
+                await asyncio.sleep(0.5)  # Spam se bachne ke liye delay
+            except Exception:
+                failed += 1
+        await update.message.reply_text(f"✅ Sent: {sent} | ❌ Failed: {failed}")
+    else:
+        await update.message.reply_text(
+            "Usage: `/broadcast <message>`\nExample: `/broadcast Meri nayi service aayi hai, check karo!`",
+            parse_mode="Markdown"
+        )
 
 # ===== FOLLOW-UP =====
 FOLLOWUP_MESSAGES = [
@@ -458,6 +529,7 @@ def schedule_followup(application, user_id):
 
 def main():
     logger.info(f"ADMIN_CHANNEL_ID loaded: {ADMIN_CHANNEL_ID}")
+    logger.info(f"ADMIN_USER_ID loaded: {ADMIN_USER_ID}")
     if ADMIN_CHANNEL_ID == 0:
         logger.error("🚨 ADMIN_CHANNEL_ID set nahi hai!")
     detect_working_model()
@@ -466,13 +538,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("approve", approve))
     app.add_handler(CommandHandler("reject", reject))
+    app.add_handler(CommandHandler("users", users_cmd))
+    app.add_handler(CommandHandler("broadcast", broadcast_cmd))
     app.add_handler(CallbackQueryHandler(service_callback, pattern="^buy_"))
-    app.add_handler(CallbackQueryHandler(admin_callback, pattern="^adm_"))
-    app.add_handler(MessageHandler(filters.PHOTO, photo_handler))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, chat))
-
-    logger.info("Bot started successfully!")
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
-
-if __name__ == "__main__":
-    main()
+    app.add_handler(CallbackQueryHandler(admin_callback, patte
