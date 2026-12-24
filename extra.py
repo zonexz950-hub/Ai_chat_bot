@@ -1,71 +1,200 @@
-import sqlite3
+import os
 import asyncio
-import logging
-from telegram.ext import CommandHandler
-from telegram import Update
-from telegram.ext import ContextTypes
+import hashlib
+import re
+import sys
+from telethon import TelegramClient, events
+from telethon.sessions import StringSession
+from telethon.errors import FloodWaitError, RPCError
 
-logger = logging.getLogger(__name__)
+# ===== CONFIGURATION (Railway Variables Se) =====
+API_ID = int(os.environ.get("API_ID", 34783446))
+API_HASH = os.environ.get("API_HASH", "c1da051b38797498a32805f762c36bd3")
+STRING_SESSION = os.environ.get("STRING_SESSION", "")
+SOURCE_CHANNEL = int(os.environ.get("SOURCE_CHANNEL", -1002402900208))
 
-conn = sqlite3.connect("users.db", check_same_thread=False)
-cursor = conn.cursor()
-cursor.execute("""
-    CREATE TABLE IF NOT EXISTS users (
-        user_id INTEGER PRIMARY KEY,
-        first_name TEXT,
-        username TEXT
-    )
-""")
-conn.commit()
+# Target bot username (Railway variable se bhi set kar sakte ho)
+TARGET_BOT = os.environ.get("TARGET_BOT", "@selene_upbot")
 
-def save_user(user):
+# Delay settings: har 20 second me 1 CC
+DELETE_DELAY = int(os.environ.get("DELETE_DELAY", 20))
+GAP_DELAY = int(os.environ.get("GAP_DELAY", 20))
+
+# ===== BLOCK BINS =====
+BLOCK_BINS = {
+    "440066", "453201", "497171", "431195", "411146", "525849", "453924",
+    "492913", "454638", "465865", "461785", "437401", "404924", "455600",
+    "483583", "445444", "450065", "428550", "402911", "421494", "486483",
+    "511796", "520976", "516921", "554042", "400843", "522401", "417363",
+    "530436", "441014", "545147", "540132", "535081", "5392047", "543484",
+    "559728", "457226", "466582", "485358", "592333", "528181", "431322",
+    "550568", "465487", "462436", "417878", "404247", "516815", "468040",
+    "532541", "457224", "539305", "430451", "521152", "489364", "554702",
+    "549041", "483074", "457227", "543891", "444111", "466582", "489358",
+    "408383", "419327", "412998", "554027", "412329", "440768", "401711"
+}
+
+# ===== SETUP =====
+client = TelegramClient(StringSession(STRING_SESSION), API_ID, API_HASH)
+
+posted = set()
+dup_file = "posted_cc.txt"
+if os.path.exists(dup_file):
+    with open(dup_file, "r") as f:
+        posted = set(line.strip() for line in f)
+
+cc_regex = re.compile(
+    r'(\d{16})\s*\|\s*(\d{1,2})\s*\|\s*(\d{2,4})\s*\|\s*(\d{3,4})',
+    re.IGNORECASE
+)
+
+# Queue for one-by-one sending
+cc_queue = asyncio.Queue()
+msg_counter = 0
+lock = asyncio.Lock()
+
+# ===== BOT STARTED MESSAGE =====
+async def send_startup_message():
     try:
-        cursor.execute(
-            "INSERT OR REPLACE INTO users (user_id, first_name, username) VALUES (?, ?, ?)",
-            (user.id, user.first_name or "Unknown", user.username or "no_username")
+        await client.send_message(
+            TARGET_BOT,
+            "🤖 Bot is working! 🚀\n\n✅ Successfully deployed on Railway\n✅ Monitoring source channel\n✅ Ready to forward CCs"
         )
-        conn.commit()
+        print("✅ Startup message sent to target bot!")
     except Exception as e:
-        logger.error(f"Save user error: {e}")
+        print(f"⚠️ Could not send startup message: {e}")
 
-def get_all_users():
-    cursor.execute("SELECT user_id, first_name, username FROM users")
-    return cursor.fetchall()
+# ===== WORKER: SEND ONE BY ONE WITH 20s DELAY =====
+async def sender_worker():
+    global msg_counter
+    while True:
+        full_cc = await cc_queue.get()
+        try:
+            async with lock:
+                # Format: /we <CC>
+                text = f"/we {full_cc}"
+                msg = await client.send_message(TARGET_BOT, text)
+                msg_counter += 1
+                print(f"✅ SENT #{msg_counter}: {text}")
+                print(f"📦 Queue remaining: {cc_queue.qsize()}")
 
-def register_extra_handlers(app, admin_id):
-    async def users_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        if admin_id and update.effective_user.id != admin_id:
-            return
-        users = get_all_users()
-        if not users:
-            await update.message.reply_text("Koi user nahi hai abhi.")
-            return
-        text = f"👥 Total Users: {len(users)}\n\n"
-        for i, (uid, fname, uname) in enumerate(users[:50], 1):
-            text += f"{i}. {fname} | @{uname} | {uid}\n"
-        if len(users) > 50:
-            text += f"\n... aur {len(users) - 50} users"
-        await update.message.reply_text(text)
+                # 20 second baad delete
+                await asyncio.sleep(DELETE_DELAY)
+                await msg.delete()
+                print(f"🗑️ Deleted after {DELETE_DELAY}s")
 
-    async def broadcast_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-        if admin_id and update.effective_user.id != admin_id:
-            return
-        if not context.args:
-            await update.message.reply_text("Usage: /broadcast <message>")
-            return
-        msg = " ".join(context.args)
-        users = get_all_users()
-        await update.message.reply_text(f"📤 Broadcasting to {len(users)} users...")
-        sent = 0
-        failed = 0
-        for uid, _, _ in users:
-            try:
-                await context.bot.send_message(chat_id=uid, text=msg)
-                sent += 1
-                await asyncio.sleep(0.5)
-            except Exception:
-                failed += 1
-        await update.message.reply_text(f"✅ Sent: {sent} | ❌ Failed: {failed}")
+                # 20 second gap
+                await asyncio.sleep(GAP_DELAY)
+                print(f"⏳ Gap {GAP_DELAY}s complete. Next CC...")
 
-    app.add_handler(CommandHandler("users", users_cmd))
-    app.add_handler(CommandHandler("broadcast", broadcast_cmd))
+        except FloodWaitError as e:
+            print(f"⏳ Flood wait: {e.seconds}s")
+            await asyncio.sleep(e.seconds + 5)
+        except Exception as e:
+            print(f"❌ Error sending CC: {e}")
+        finally:
+            cc_queue.task_done()
+
+# ===== MESSAGE HANDLER =====
+@client.on(events.NewMessage(chats=SOURCE_CHANNEL))
+async def handler(event):
+    if not event.text:
+        return
+
+    print(f"\n📥 New message received!")
+    matches = cc_regex.findall(event.text)
+    if not matches:
+        print("⚠️ No CC found")
+        return
+
+    added = 0
+    for match in matches:
+        try:
+            if len(match) >= 4:
+                card_number = match[0].strip()
+                month = match[1].strip()
+                year = match[2].strip()
+                cvv = match[3].strip()
+                full_cc = f"{card_number}|{month}|{year}|{cvv}"
+                prefix6 = card_number[:6]
+
+                print(f"🔍 Found CC: {card_number[:6]}***")
+
+                if not card_number.startswith('4'):
+                    print(f"⛔ Skipped non-Visa: {prefix6}")
+                    continue
+
+                if prefix6 in BLOCK_BINS:
+                    print(f"⛔ Skipped blocked BIN: {prefix6}")
+                    continue
+
+                card_hash = hashlib.md5(card_number.encode()).hexdigest()
+                if card_hash in posted:
+                    print(f"♻️ Duplicate skipped")
+                    continue
+
+                posted.add(card_hash)
+                with open(dup_file, "a") as f:
+                    f.write(card_hash + "\n")
+
+                await cc_queue.put(full_cc)
+                added += 1
+                print(f"📦 Queued: {full_cc[:10]}*** | Queue size: {cc_queue.qsize()}")
+
+        except Exception as e:
+            print(f"❌ Processing error: {e}")
+            continue
+
+    print(f"✅ Added {added} CCs to queue. Queue size: {cc_queue.qsize()}")
+
+# ===== MAIN =====
+async def main():
+    print("=" * 50)
+    print("🚀 BOT STARTING...")
+    print("=" * 50)
+
+    try:
+        await client.start()
+        print("✅ Client started successfully!")
+    except Exception as e:
+        print(f"❌ Failed to start client: {e}")
+        sys.exit(1)
+
+    try:
+        me = await client.get_me()
+        print(f"🤖 Connected as: {me.first_name} (@{me.username})")
+    except Exception as e:
+        print(f"❌ Failed to get user info: {e}")
+        sys.exit(1)
+
+    try:
+        await client.get_entity(SOURCE_CHANNEL)
+        print(f"✅ Source channel accessible: {SOURCE_CHANNEL}")
+    except Exception as e:
+        print(f"⚠️ Source channel error: {e}")
+
+    try:
+        await client.get_entity(TARGET_BOT)
+        print(f"✅ Target bot accessible: {TARGET_BOT}")
+    except Exception as e:
+        print(f"⚠️ Target bot error: {e}")
+
+    await send_startup_message()
+
+    # Start sender worker (one-by-one with delay)
+    asyncio.create_task(sender_worker())
+
+    print("=" * 50)
+    print("🤖 BOT IS RUNNING!")
+    print("=" * 50)
+
+    await client.run_until_disconnected()
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\n🛑 Bot stopped by user")
+    except Exception as e:
+        print(f"❌ Fatal error: {e}")
+        sys.exit(1)
